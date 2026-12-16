@@ -1,0 +1,185 @@
+==================================================
+ PARAM SHAVAK - USER GUIDE COMMANDS
+==================================================
+
+# Shavak is a single machine: login, CPU and GPU are all in one place, like a high-end desktop PC.
+# A large cluster has separate login, CPU and GPU nodes joined by a fast network.
+# The commands below work in the same way on both.
+
+
+--------------------------------------------------
+1. MODULES
+--------------------------------------------------
+# Modules are ready-made software environments, so you do not need to set up conda, uv or pip yourself.
+
+# See all available modules (short form: ml av)
+module avail
+
+# Load a module
+module load AIStack/pytorch
+
+# Check which modules are loaded
+module list
+
+# Ignore old packages in your ~/.local folder, so Python uses only the module's packages
+export PYTHONNOUSERSITE=1
+
+# See all packages inside the loaded module
+python -m pip list
+
+# Search for one package
+python -m pip list | grep -i torch
+
+# Check the version of a package and where it is loaded from
+python -m pip show torch | grep -E 'Version|Location'
+
+# Unload one module
+module unload AIStack/pytorch
+
+# Unload all modules
+module purge
+
+
+--------------------------------------------------
+2. CHECK THE HARDWARE
+--------------------------------------------------
+# See CPU details (this machine: 2 x Intel Xeon Gold 6240R, 48 cores)
+lscpu
+
+# See memory (this machine: 187 GB)
+free -h
+
+# See GPU details and usage (this machine: RTX 5000 Ada 32 GB for jobs, RTX A400 for the display)
+nvidia-smi
+
+
+--------------------------------------------------
+3. SLURM
+--------------------------------------------------
+# Slurm shares the machine between users: you submit a job, and it waits in a queue until resources are free.
+
+# Submit a job
+sbatch run.sh
+
+# See running and waiting jobs
+squeue
+
+# Stop a job (replace <jobid> with the number shown by squeue)
+scancel <jobid>
+
+# Job states in the ST column of squeue:
+#   PD = pending, waiting for resources
+#   R  = running
+#   CG = completing, finishing up
+#   CD = completed
+#   F  = failed
+#   CA = cancelled
+# Finished jobs soon disappear from squeue, so check the logs folder for the result.
+
+
+--------------------------------------------------
+4. TRAIN A MODEL
+--------------------------------------------------
+# Go to the training folder
+cd /home/admin/ankush/train
+
+# Load the PyTorch module
+module purge
+module load AIStack/pytorch
+export PYTHONNOUSERSITE=1
+
+# Download the MNIST dataset (images of handwritten digits)
+python data-download.py --data-dir ./data
+
+# View the training code: it trains a small image model for 10 rounds (epochs) and prints the accuracy
+cat train.py
+
+# View the job script: #SBATCH lines request resources, the rest loads the module and starts training
+cat run.sh
+
+# Create the logs folder (Slurm needs it before the job starts)
+mkdir -p logs
+
+# Submit the training job
+sbatch run.sh
+
+# Check the job state
+squeue
+
+# Watch the training output (replace <jobid>, press Ctrl+C to stop watching)
+tail -f logs/logs_<jobid>.out
+
+# If the job fails, read the error log
+cat logs/logs_<jobid>.err
+
+
+--------------------------------------------------
+5. DOWNLOAD A MODEL
+--------------------------------------------------
+# Go to the inference folder
+cd /home/admin/ankush/infer
+
+# Load the vLLM module
+module purge
+module load AIStack/vllm
+export PYTHONNOUSERSITE=1
+
+# Check that the Hugging Face package is present
+python -m pip show huggingface_hub | grep -E 'Version|Location'
+
+# Download the model (about 19 GB, files already downloaded are skipped)
+hf download Qwen/Qwen3.5-9B
+
+# See all downloaded models and their sizes
+hf cache ls
+
+# See where the model is saved
+ls ~/.cache/huggingface/hub/models--Qwen--Qwen3.5-9B/snapshots/*
+
+
+--------------------------------------------------
+6. RUN THE MODEL
+--------------------------------------------------
+# Choose option A or B, not both: they use the same GPU and port.
+
+# View the vLLM command and what each option means
+cat vllm-command.sh
+
+## Option A: submit with Slurm (recommended)
+
+# Create the logs folder
+mkdir -p logs
+
+# Submit the job
+sbatch run.sh
+
+# Check the job state
+squeue
+
+## Option B: run directly in the terminal (for learning or debugging)
+
+# Load the module and its settings
+module purge
+module load AIStack/vllm
+export PYTHONNOUSERSITE=1
+
+# Set the path of the CUDA compiler, which vLLM needs on its first start
+export CUDA_HOME=/home/apps/spack/opt/spack/linux-cascadelake/cuda-13.0.2-rh5dnk43gbeb4fzudekpt3i55tifb2vx
+
+# Start the server (keep this terminal open, press Ctrl+C to stop)
+./vllm-command.sh
+
+
+--------------------------------------------------
+7. ASK THE MODEL
+--------------------------------------------------
+# With option B, run these in a second terminal.
+
+# Check that the server is ready: 200 means ready (the first start can take about 4 minutes)
+curl -s -o /dev/null -w "%{http_code}\n" localhost:8000/health
+
+# Send a prompt (change the text after "content" to ask something else)
+curl -s localhost:8000/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"Qwen/Qwen3.5-9B","messages":[{"role":"user","content":"Write a haiku about Linux"}],"max_tokens":300,"chat_template_kwargs":{"enable_thinking":false}}' | python3 -m json.tool
+
+# Stop the server when you are done, to free the GPU (option A)
+scancel <jobid>
